@@ -52,3 +52,4 @@ node --test ios/test/*.test.mjs
 ```
 
 **inspired by [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log)**
+**TIEP TAY CHO NAN CHOI GAME TRONG TIET**
