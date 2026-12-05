@@ -34,8 +34,21 @@ cd android
 
 > **Lưu ý ký APK khi phát hành:** Khi phân phối các bản cập nhật qua GitHub Releases, hãy giữ nguyên **cùng một keystore** (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` trong GitHub Secrets) để sinh viên có thể cập nhật đè mà không mất cấu hình và mật khẩu đã mã hóa bằng `AndroidKeyStore`.
 
-## Lộ trình Phase 2 (iOS)
+## Phase 2: iOS (Scriptable + Apple Shortcuts)
 
-Sau khi kiểm thử thực tế bản Android tại trường, Phase 2 sẽ bổ sung gói **iOS Shortcut + Personal Automation** miễn phí (tự chạy khi bắt Wi-Fi `HCMUS-*`) mà không cần tài khoản Apple Developer trả phí hay cài lại mỗi 7 ngày.
+Tự động đăng nhập Wi-Fi ĐH KHTN trên iPhone / iPad **miễn phí**, không hết hạn sau 7 ngày và hỗ trợ Widget Màn hình chính:
+
+1. Cài **Scriptable** (miễn phí trên App Store), nhập **`AutoLogNet.scriptable`** từ mục **Releases**, mở 1 lần để tick **Điều khoản sử dụng**.
+2. Tạo Automation **Wi-Fi** trong **Phím tắt (Shortcuts)** với 2 hành động: **Lấy địa chỉ IP hiện tại (Cục bộ / IPv4)** → **Scriptable → Run Script (`AutoLogNet`)** truyền IP vào *Parameter* và tắt **Run In App**.
+3. Xem hướng dẫn chi tiết từng bước (kèm cấu hình Widget & *Địa chỉ Wi-Fi riêng tư: Cố định*) tại **[ios/README.md](ios/README.md)**.
+
+### Kiểm thử & đóng gói iOS từ mã nguồn
+
+Yêu cầu Node.js `v20+` (không cài thêm package ngoài):
+
+```powershell
+node ios/scripts/build-scriptable.mjs
+node --test ios/test/*.test.mjs
+```
 
 **inspired by [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log)**
