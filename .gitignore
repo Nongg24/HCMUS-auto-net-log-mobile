@@ -1,0 +1,12 @@
+.superpowers/
+.worktrees/
+*.keystore
+*.jks
+local.properties
+.idea/
+build/
+.gradle/
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
