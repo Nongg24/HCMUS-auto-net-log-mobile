@@ -29,6 +29,7 @@ function createScriptableVmContext({
   let tablePresentedCount = 0;
   let tableReloadedCount = 0;
   let alertPresentedCount = 0;
+  const presentedRowsHistory = [];
   const scheduledNotifications = [];
   const safariOpened = [];
   const requestRecords = [];
@@ -100,6 +101,7 @@ function createScriptableVmContext({
     }
     async present() {
       tablePresentedCount += 1;
+      presentedRowsHistory.push([...this.rows]);
     }
   }
   class UITableRow {
@@ -136,15 +138,18 @@ function createScriptableVmContext({
       this.actions.push(title);
     }
     addTextField(placeholder, defaultVal) {
-      const idx = this.textFields.length;
-      this.textFields.push({ placeholder, value: defaultVal || "" });
-      return idx;
+      const field = { placeholder, text: defaultVal || "" };
+      this.textFields.push(field);
+      return field;
     }
     addSecureTextField(placeholder, defaultVal) {
       return this.addTextField(placeholder, defaultVal);
     }
     textFieldValue(idx) {
-      return this.textFields[idx]?.value ?? "";
+      if (typeof idx !== "number") {
+        throw new TypeError(`Alert.textFieldValue expects numeric index, got ${typeof idx}`);
+      }
+      return this.textFields[idx]?.text ?? "";
     }
     async presentAlert() {
       alertPresentedCount += 1;
@@ -281,6 +286,7 @@ function createScriptableVmContext({
       tablePresentedCount,
       tableReloadedCount,
       alertPresentedCount,
+      presentedRowsHistory,
       scheduledNotifications,
       safariOpened,
       requestRecords,
@@ -430,6 +436,67 @@ test("inAppModeRendersTableAndActionLoginQueryTriggersManualLogin", async () => 
   } finally {
     await portal.close();
   }
+});
+
+test("inAppNormalLaunchSilentRefreshIncludesSafariFallbackGuideAndCredentialSave", async () => {
+  const pkg = JSON.parse(fs.readFileSync(DIST_SCRIPTABLE, "utf8"));
+  const statePath = "/var/mobile/Documents/autolognet_state.json";
+  let uiTableInstance = null;
+
+  const vmEnv = createScriptableVmContext({
+    runsWithSiri: false,
+    runsInWidget: false,
+    initialFiles: {
+      [statePath]: JSON.stringify({
+        termsAccepted: true,
+        portalCache: [],
+      }),
+    },
+    // First alert ("Lưu" = 0) when tapping credential row
+    alertActions: [0],
+  });
+
+  // Intercept Alert textFields when saving teacher credentials
+  const OrigAlert = vmEnv.context.Alert;
+  vmEnv.context.Alert = class TestAlert extends OrigAlert {
+    async presentAlert() {
+      if (this.textFields.length === 2) {
+        this.textFields[0].text = "gv_khtn";
+        this.textFields[1].text = "s3cr3t!";
+      }
+      return super.presentAlert();
+    }
+  };
+  const OrigUITable = vmEnv.context.UITable;
+  vmEnv.context.UITable = class SpyUITable extends OrigUITable {
+    async present() {
+      uiTableInstance = this;
+      return super.present();
+    }
+  };
+
+  const compiled = new vm.Script(pkg.script, { filename: "AutoLogNet.js" });
+  await compiled.runInContext(vmEnv.context);
+  const info = vmEnv.getInspectors();
+
+  assert.equal(info.tablePresentedCount, 1);
+  assert.equal(info.alertPresentedCount, 0);
+  assert.ok(uiTableInstance);
+
+  const titles = uiTableInstance.rows.map((r) => r.cells[0]?.title || "");
+  assert.ok(titles.some((t) => t.includes("Mở trang Portal")));
+  assert.ok(titles.some((t) => t.includes("Hướng dẫn cài Tự động hóa Wi-Fi")));
+
+  // Clicking offline Safari fallback opens captive.apple.com
+  const portalRow = uiTableInstance.rows.find((r) => r.cells[0]?.title?.includes("Mở trang Portal"));
+  portalRow.onSelect();
+  assert.deepEqual(info.safariOpened, ["http://captive.apple.com/hotspot-detect.html"]);
+
+  // Clicking Teacher account row invokes Alert.textFieldValue(0)/(1) cleanly and persists Keychain
+  const acctRow = uiTableInstance.rows.find((r) => r.cells[0]?.title?.includes("Tài khoản giảng viên"));
+  await acctRow.onSelect();
+  assert.equal(info.keychain["autolognet.hcmus.username"], "gv_khtn");
+  assert.equal(info.keychain["autolognet.hcmus.password"], "s3cr3t!");
 });
 
 test("widgetModeSetsWidgetWithLoginActionUrl", async () => {

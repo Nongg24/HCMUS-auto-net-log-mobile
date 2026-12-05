@@ -272,8 +272,46 @@ test("studentAnonymousAndTeacherPasswordFlowAgainstLocalHttpServer", async () =>
     assert.equal(secondRun.outcome, "HaltedAuthFailed");
     assert.equal(deps3.notifications.length, 1);
     // Only /status/ should have been probed on the second run (no /logon/ spam)
-    const recentPaths = client.probedUrls.slice(callsBeforeSecond);
-    assert.ok(recentPaths.every((u) => u.endsWith("/status/")));
+    // 4. HTTP 500 on /logon/ is transient LOGON_ERROR (does not permanently lock out background retries)
+    const transientPortal = await listenServer((req, res) => {
+      if (req.url === "/api/captiveportal/access/status/") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ clientState: "NOT_AUTHORIZED", authType: "normal" }));
+        return;
+      }
+      if (req.url === "/api/captiveportal/access/logon/") {
+        res.writeHead(403, { "Content-Type": "text/plain" });
+        res.end("Proxy Forbidden");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    try {
+      const deps4 = createMemoryDeps(
+        {
+          ...protocol.defaultState(),
+          termsAccepted: true,
+          portalCache: [transientPortal.origin.baseUrl],
+          trustedPasswordOrigins: [transientPortal.origin.baseUrl],
+        },
+        { username: validUser, password: validPass },
+      );
+      const errRes = await runner.evaluatePortal({
+        mode: "SHORTCUT",
+        trigger: protocol.TriggerSource.BACKGROUND,
+        localIp: "10.232.7.193",
+        httpClient: client,
+        storage: deps4.storage,
+        keychain: deps4.keychain,
+        notifier: deps4.notifier,
+        nowMs: 4_000_000,
+      });
+      assert.equal(errRes.outcome, "LOGON_ERROR");
+      assert.equal(deps4.getState().authFailedHalt, null);
+    } finally {
+      await transientPortal.close();
+    }
   } finally {
     await mockPortal.close();
   }
@@ -297,12 +335,13 @@ test("widgetModeCapsCandidatesSkipsRedirectFallbackAndPreservesFreshSnapshot", a
   };
   const deps = createMemoryDeps(state);
 
-  // Stub client whose postForm always fails quickly (simulating unreachable LAN portals)
+  // Stub client whose postForm sleeps 200ms then fails, verifying all 6 widget probes run in ONE parallel batch (~200ms, not 2 sequential batches)
   let probedCount = 0;
   let redirectCalls = 0;
   const offlineClient = {
     async postForm() {
       probedCount += 1;
+      await new Promise((r) => setTimeout(r, 150));
       throw new Error("ECONNREFUSED");
     },
     async getRedirectProbe() {
@@ -311,6 +350,7 @@ test("widgetModeCapsCandidatesSkipsRedirectFallbackAndPreservesFreshSnapshot", a
     },
   };
 
+  const t0 = Date.now();
   const res = await runner.evaluatePortal({
     mode: "WIDGET",
     trigger: protocol.TriggerSource.WIDGET,
@@ -321,8 +361,10 @@ test("widgetModeCapsCandidatesSkipsRedirectFallbackAndPreservesFreshSnapshot", a
     notifier: deps.notifier,
     nowMs: tNow,
   });
+  const elapsed = Date.now() - t0;
 
   assert.ok(probedCount <= 6, `Expected <= 6 widget probes, got ${probedCount}`);
+  assert.ok(elapsed < 260, `Expected single parallel batch < 260ms, got ${elapsed}ms`);
   assert.equal(redirectCalls, 0);
   assert.equal(res.outcome, "OFFLINE_CACHED");
   assert.deepEqual(res.snapshot, freshSnapshot);

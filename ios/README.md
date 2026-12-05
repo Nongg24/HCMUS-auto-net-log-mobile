@@ -25,7 +25,7 @@ Mở ứng dụng **Phím tắt (Shortcuts)** trên iPhone → sang tab **Tự �
    - **Hành động 2 — `Scriptable → Run Script`:**
      Chọn Script là **`AutoLogNet`**, bấm vào ô **Parameter** rồi chọn biến **Địa chỉ IP hiện tại (Current IP Address)** từ hành động 1, sau đó bấm mũi tên mở rộng và gạt tắt **Run In App**.
 
-> **Mẹo ổn định khi đi chuyển giữa các phòng học:** Vào **Cài đặt → Wi-Fi → biểu tượng `(i)`** bên cạnh `HCMUS-STUDENT` / `HCMUS-PUBLIC`, chuyển mục **Địa chỉ Wi-Fi riêng tư (Private Wi-Fi Address)** sang **Cố định (Fixed)** hoặc Tắt để cổng OPNsense giữ phiên ổn định hơn.
+> **Mẹo ổn định khi di chuyển giữa các phòng học:** Vào **Cài đặt → Wi-Fi → biểu tượng `(i)`** bên cạnh `HCMUS-STUDENT` / `HCMUS-PUBLIC`, chuyển mục **Địa chỉ Wi-Fi riêng tư (Private Wi-Fi Address)** sang **Cố định (Fixed)** hoặc Tắt để cổng OPNsense giữ phiên ổn định hơn.
 
 ## Thêm Widget Màn hình chính (tùy chọn)
 Nhấn giữ Màn hình chính iPhone → **`+`** → tìm **Scriptable** → chọn cỡ Nhỏ hoặc Trung bình → giữ Widget và chọn **Sửa tiện ích (Edit Widget)**:

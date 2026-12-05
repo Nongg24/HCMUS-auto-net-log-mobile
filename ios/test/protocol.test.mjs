@@ -60,23 +60,57 @@ test("normalizesMessyShortcutIpAndBuildsCampusAndHomeCandidates", () => {
   // Deduplicated
   assert.equal(new Set(campusCandidates).size, campusCandidates.length);
 
-  // Home / non-campus 192.168.1.50 probes 192.168.1.1:* and omits 10.232.0.1 / 10.234.0.1
+  // Home / non-10.x private IP (192.168.1.50) drops stale 10.x cache entries & 10.232/234 fallbacks
   const homeCandidates = protocol.buildCandidateOrigins({
     localIp: "192.168.1.50",
+    portalCache: ["http://10.232.0.1:8000", "http://192.168.1.1:8000"],
+    widgetMode: false,
+  }).map((o) => o.baseUrl);
+  assert.equal(homeCandidates[0], "http://192.168.1.1:8000");
+  assert.ok(!homeCandidates.some((u) => u.includes("10.232.0.1") || u.includes("10.234.0.1")));
+
+  // Public IPv4 (e.g. Shortcuts left on External IP) still falls back to campus gateways
+  const externalIpCandidates = protocol.buildCandidateOrigins({
+    localIp: "14.161.20.5",
     portalCache: [],
     widgetMode: false,
   }).map((o) => o.baseUrl);
-  assert.ok(homeCandidates.includes("http://192.168.1.1:8000"));
-  assert.ok(!homeCandidates.some((u) => u.includes("10.232.0.1") || u.includes("10.234.0.1")));
+  assert.ok(externalIpCandidates.includes("http://10.232.0.1:8000"));
+  assert.ok(externalIpCandidates.includes("http://10.234.0.1:8000"));
 
-  // Widget mode caps at <= 6 candidates
-  const widgetCandidates = protocol.buildCandidateOrigins({
+  // /16 cache sorting puts matching 10.234.* cached portal before stale 10.232.* cached portal
+  const sortedCacheCandidates = protocol.buildCandidateOrigins({
+    localIp: "10.234.12.40",
+    portalCache: ["http://10.232.0.1:8000", "http://10.234.0.1:8002"],
+    widgetMode: false,
+  }).map((o) => o.baseUrl);
+  assert.equal(sortedCacheCandidates[0], "http://10.234.0.1:8002");
+
+  // Widget mode with empty cache includes both Co so 1 (10.232.0.1) & Linh Trung (10.234.0.1:8002) in <= 6 entries
+  const widgetFreshCandidates = protocol.buildCandidateOrigins({
     localIp: "10.232.7.193",
-    portalCache: ["http://10.232.0.1:8000"],
+    portalCache: [],
     widgetMode: true,
-  });
-  assert.ok(widgetCandidates.length <= 6);
-  assert.ok(widgetCandidates.length >= 1);
+  }).map((o) => o.baseUrl);
+  assert.ok(widgetFreshCandidates.length <= 6);
+  assert.ok(widgetFreshCandidates.includes("http://10.232.0.1:8000"));
+  assert.ok(widgetFreshCandidates.includes("http://10.232.0.1:8002"));
+  assert.ok(widgetFreshCandidates.includes("http://10.234.0.1:8002"));
+
+  // Widget mode with 5 cached portals caps cache to 2 entries so Linh Trung/Co so 1 gateways stay reachable
+  const widgetFullCache = protocol.buildCandidateOrigins({
+    localIp: null,
+    portalCache: [
+      "http://10.1.0.1:8000",
+      "http://10.2.0.1:8000",
+      "http://10.3.0.1:8000",
+      "http://10.4.0.1:8000",
+      "http://10.5.0.1:8000",
+    ],
+    widgetMode: true,
+  }).map((o) => o.baseUrl);
+  assert.ok(widgetFullCache.includes("http://10.232.0.1:8000"));
+  assert.ok(widgetFullCache.includes("http://10.234.0.1:8002"));
 });
 
 test("extractsRedirectOriginsIgnoringXmlnsAppleAndMicrosoft", () => {

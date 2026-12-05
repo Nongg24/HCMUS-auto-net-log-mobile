@@ -36,7 +36,7 @@ async function probePortalStatus(origin, httpClient, timeoutMs) {
 }
 
 /**
- * Probes candidate OPNsense origins in batches of 5, resolving immediately when
+ * Probes candidate OPNsense origins in parallel batches, resolving immediately when
  * the first valid OPNsense JSON response arrives without waiting for slower ports.
  */
 async function discoverPortal({
@@ -44,9 +44,11 @@ async function discoverPortal({
   httpClient,
   timeoutMs = 1500,
   allowRedirectFallback = true,
+  batchSize = DISCOVERY_BATCH_SIZE,
 } = {}) {
-  for (let i = 0; i < candidates.length; i += DISCOVERY_BATCH_SIZE) {
-    const batch = candidates.slice(i, i + DISCOVERY_BATCH_SIZE);
+  const step = Math.max(1, batchSize);
+  for (let i = 0; i < candidates.length; i += step) {
+    const batch = candidates.slice(i, i + step);
     try {
       return await Promise.any(batch.map((origin) => probePortalStatus(origin, httpClient, timeoutMs)));
     } catch (_allRejected) {
@@ -127,7 +129,7 @@ async function maybeNotifyHalt({ mode, state, notifier, headline, detail, haltKe
   await notifier.notify({
     title: headline,
     body: detail,
-    openUrl: "scriptable:///run/AutoLogNet",
+    openUrl: "scriptable:///run?scriptName=AutoLogNet",
   });
   return {
     ...state,
@@ -182,6 +184,7 @@ async function evaluatePortal({
     httpClient,
     timeoutMs: widgetMode ? 1200 : 1500,
     allowRedirectFallback: !widgetMode,
+    batchSize: widgetMode ? 6 : DISCOVERY_BATCH_SIZE,
   });
 
   if (!found) {
@@ -288,7 +291,7 @@ async function evaluatePortal({
       await notifier.notify({
         title: "Đã đăng nhập lại Wi-Fi trường",
         body: snapshot.detail,
-        openUrl: "scriptable:///run/AutoLogNet",
+        openUrl: "scriptable:///run?scriptName=AutoLogNet",
       });
     }
     await storage.saveState(state);
@@ -297,8 +300,8 @@ async function evaluatePortal({
 
   const isAuthRejected =
     action.type === "ProceedPassword" &&
-    ((logonStatus && logonStatus.state !== "AUTHORIZED") ||
-      (logonResp && (logonResp.statusCode === 401 || logonResp.statusCode === 403)));
+    logonStatus !== null &&
+    logonStatus.state !== "AUTHORIZED";
 
   if (isAuthRejected) {
     const fp = credentialsFingerprint(creds);

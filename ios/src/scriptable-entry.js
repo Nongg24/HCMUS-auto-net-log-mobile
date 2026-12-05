@@ -12,6 +12,7 @@ const KEYCHAIN_USER_KEY = "autolognet.hcmus.username";
 const KEYCHAIN_PASS_KEY = "autolognet.hcmus.password";
 const STATE_FILE_NAME = "autolognet_state.json";
 const WIDGET_DEEP_LINK = "scriptable:///run?scriptName=AutoLogNet&action=login";
+const CAPTIVE_PORTAL_FALLBACK_URL = "http://captive.apple.com/hotspot-detect.html";
 
 function createScriptableHttpClient() {
   async function executeRequest({ url, method, body, origin, timeoutMs }) {
@@ -20,7 +21,7 @@ function createScriptableHttpClient() {
     req.timeoutInterval = Math.max(0.5, timeoutMs / 1000);
     if (body !== null && body !== undefined) {
       req.body = body;
-      req.headers = { "Content-Type": "application/x-www-form-urlencoded" };
+      req.headers = { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" };
     }
     if (origin && origin.schemeHttps && isPrivateIpv4(origin.host)) {
       req.allowInsecureRequest = true;
@@ -44,7 +45,7 @@ function createScriptableHttpClient() {
       (res.url && res.url !== url ? String(res.url) : "");
 
     return {
-      statusCode: typeof res.statusCode === "number" ? res.statusCode : 200,
+      statusCode: typeof res.statusCode === "number" ? res.statusCode : 0,
       headers: { ...headers, location },
       body: typeof respBody === "string" ? respBody : "",
     };
@@ -84,16 +85,24 @@ function createScriptableStorage() {
         }
         const raw = fm.readString(statePath);
         const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== "object") {
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           return defaultState();
         }
+        const defaults = defaultState();
+        const validSnapshot =
+          parsed.lastSnapshot &&
+          typeof parsed.lastSnapshot === "object" &&
+          !Array.isArray(parsed.lastSnapshot)
+            ? { ...defaults.lastSnapshot, ...parsed.lastSnapshot }
+            : defaults.lastSnapshot;
         return {
-          ...defaultState(),
+          ...defaults,
           ...parsed,
           portalCache: Array.isArray(parsed.portalCache) ? parsed.portalCache : [],
           trustedPasswordOrigins: Array.isArray(parsed.trustedPasswordOrigins)
             ? parsed.trustedPasswordOrigins
             : [],
+          lastSnapshot: validSnapshot,
         };
       } catch (_err) {
         return defaultState();
@@ -220,8 +229,8 @@ async function promptTeacherCredentials(currentCreds) {
   const alert = new Alert();
   alert.title = "Tài khoản HCMUS (tùy chọn)";
   alert.message = "Sinh viên dùng HCMUS-STUDENT / PUBLIC để trống cả 2 ô.";
-  const userIdx = alert.addTextField("Tên đăng nhập", currentCreds.username || "");
-  const passIdx = alert.addSecureTextField("Mật khẩu", currentCreds.password || "");
+  alert.addTextField("Tên đăng nhập", currentCreds.username || "");
+  alert.addSecureTextField("Mật khẩu", currentCreds.password || "");
   alert.addAction("Lưu");
   alert.addAction("Xóa tài khoản");
   alert.addCancelAction("Hủy");
@@ -231,8 +240,8 @@ async function promptTeacherCredentials(currentCreds) {
     return {
       action: "SAVE",
       creds: {
-        username: alert.textFieldValue(userIdx).trim(),
-        password: alert.textFieldValue(passIdx),
+        username: alert.textFieldValue(0).trim(),
+        password: alert.textFieldValue(1),
       },
     };
   }
@@ -240,6 +249,15 @@ async function promptTeacherCredentials(currentCreds) {
     return { action: "CLEAR", creds: { username: "", password: "" } };
   }
   return { action: "CANCEL" };
+}
+
+async function promptShortcutsGuide() {
+  const alert = new Alert();
+  alert.title = "Tự động hóa Wi-Fi (30 giây)";
+  alert.message =
+    "Mở Phím tắt -> Tự động hóa -> + -> Wi-Fi (chọn HCMUS-STUDENT...) -> Chạy ngay lập tức -> Tạo luồng trống mới với 2 hành động:\n1. Lấy địa chỉ IP hiện tại (đổi Bên ngoài -> Cục bộ, IPv4)\n2. Scriptable -> Run Script (AutoLogNet, truyền biến Địa chỉ IP vào Parameter, tắt Run In App).";
+  alert.addAction("Đã hiểu");
+  await alert.presentAlert();
 }
 
 function addUiRow(table, { title, subtitle = "", isHeader = false, onSelect = null }) {
@@ -281,15 +299,22 @@ async function runInAppDashboard({ localIp, queryAction, httpClient, storage, ke
       },
     });
 
-    if (currentSnapshot.portalUrl) {
-      addUiRow(table, {
-        title: "🌐 Mở trang Portal",
-        subtitle: currentSnapshot.portalUrl,
-        onSelect: () => {
-          Safari.open(currentSnapshot.portalUrl);
-        },
-      });
-    }
+    const portalTargetUrl = currentSnapshot.portalUrl || CAPTIVE_PORTAL_FALLBACK_URL;
+    addUiRow(table, {
+      title: "🌐 Mở trang Portal",
+      subtitle: currentSnapshot.portalUrl || "Mở trang kiểm tra mạng (captive.apple.com)",
+      onSelect: () => {
+        Safari.open(portalTargetUrl);
+      },
+    });
+
+    addUiRow(table, {
+      title: "📖 Hướng dẫn cài Tự động hóa Wi-Fi (30s)",
+      subtitle: "Cách bật tự động đăng nhập ngầm bằng Apple Shortcuts",
+      onSelect: async () => {
+        await promptShortcutsGuide();
+      },
+    });
 
     addUiRow(table, {
       title: `${currentState.termsAccepted ? "☑" : "☐"} Tôi đồng ý Điều khoản sử dụng Wi-Fi ĐH KHTN`,
@@ -426,10 +451,26 @@ async function runInAppDashboard({ localIp, queryAction, httpClient, storage, ke
     }
   }
 
+  let shouldRunManualLogin = queryAction === "login";
+  if (shouldRunManualLogin && !currentState.termsAccepted) {
+    const agreed = await promptTermsConsent();
+    if (agreed) {
+      currentState = {
+        ...storage.loadState(),
+        termsAccepted: true,
+        notifiedStateKey: null,
+        lastNotifiedAtMs: 0,
+      };
+      storage.saveState(currentState);
+    } else {
+      shouldRunManualLogin = false;
+    }
+  }
+
   refreshTable();
   const presentPromise = Promise.resolve(table.present(false));
 
-  if (queryAction === "login") {
+  if (shouldRunManualLogin) {
     await executeManualLogin();
   } else {
     await executeSilentRefresh();

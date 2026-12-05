@@ -17,6 +17,12 @@ const TriggerSource = Object.freeze({
 
 const CANDIDATE_PORTS = [8000, 8002, 8001, 8003, 8004];
 const FALLBACK_CAMPUS_GATEWAYS = ["10.232.0.1", "10.234.0.1"];
+const WIDGET_GATEWAY_CANDIDATES = [
+  "http://10.232.0.1:8000",
+  "http://10.232.0.1:8002",
+  "http://10.234.0.1:8002",
+  "http://10.234.0.1:8000",
+];
 const MAX_CACHED_ORIGINS = 16;
 const HALT_NOTIFICATION_COOLDOWN_MS = 4 * 3600 * 1000;
 const AUTHORITY_DELIMITERS_RE = /[/?#"'\s<>]/;
@@ -138,15 +144,18 @@ function normalizeLocalIp(rawParam) {
   return loopbackFallback;
 }
 
+function pushUniqueOrigin(out, seen, origin) {
+  if (!origin) return;
+  const key = origin.baseUrl.toLowerCase();
+  if (!seen.has(key)) {
+    seen.add(key);
+    out.push(origin);
+  }
+}
+
 function appendGatewayPorts(out, seen, host) {
   for (const port of CANDIDATE_PORTS) {
-    const origin = parseOriginUrl(`http://${host}:${port}`);
-    if (!origin) continue;
-    const key = origin.baseUrl.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(origin);
-    }
+    pushUniqueOrigin(out, seen, parseOriginUrl(`http://${host}:${port}`));
   }
 }
 
@@ -155,32 +164,62 @@ function buildCandidateOrigins({ localIp = null, portalCache = [], widgetMode = 
   const out = [];
   const seen = new Set();
 
+  const validCached = [];
   if (Array.isArray(portalCache)) {
     for (const cachedUrl of portalCache) {
       const origin = parseOriginUrl(cachedUrl);
-      if (!origin || !isPrivateIpv4(origin.host)) continue;
-      const key = origin.baseUrl.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push(origin);
+      if (origin && isPrivateIpv4(origin.host)) {
+        validCached.push(origin);
       }
     }
+  }
+
+  if (widgetMode) {
+    for (const origin of validCached.slice(0, 2)) {
+      pushUniqueOrigin(out, seen, origin);
+    }
+    for (const gatewayUrl of WIDGET_GATEWAY_CANDIDATES) {
+      pushUniqueOrigin(out, seen, parseOriginUrl(gatewayUrl));
+    }
+    return out.slice(0, 6);
   }
 
   const normalizedIp = normalizeLocalIp(localIp);
   const octets = normalizedIp ? parseIpv4Octets(normalizedIp) : null;
 
-  if (octets && octets[0] !== 10) {
-    if (isPrivateIpv4(normalizedIp)) {
-      appendGatewayPorts(out, seen, `${octets[0]}.${octets[1]}.${octets[2]}.1`);
+  // Non-10.x private IPv4 (home/cafe Wi-Fi): fast-exit after /24 gateway without 10.x fallbacks
+  if (octets && octets[0] !== 10 && isPrivateIpv4(normalizedIp)) {
+    const prefix24 = `${octets[0]}.${octets[1]}.${octets[2]}.`;
+    for (const origin of validCached) {
+      if (origin.host.startsWith(prefix24)) {
+        pushUniqueOrigin(out, seen, origin);
+      }
     }
-    return widgetMode ? out.slice(0, 6) : out;
+    appendGatewayPorts(out, seen, `${prefix24}1`);
+    return out;
   }
 
+  // Campus 10.B.C.D IP: prioritize cached origins in same 10.B.* (/16), then derived gateways
   if (octets && octets[0] === 10) {
+    const prefix16 = `10.${octets[1]}.`;
+    for (const origin of validCached) {
+      if (origin.host.startsWith(prefix16)) {
+        pushUniqueOrigin(out, seen, origin);
+      }
+    }
+    for (const origin of validCached) {
+      if (!origin.host.startsWith(prefix16)) {
+        pushUniqueOrigin(out, seen, origin);
+      }
+    }
     appendGatewayPorts(out, seen, `10.${octets[1]}.0.1`);
     if (octets[2] !== 0) {
       appendGatewayPorts(out, seen, `10.${octets[1]}.${octets[2]}.1`);
+    }
+  } else {
+    // Missing, IPv6, or public IPv4 (e.g. Shortcuts External default): keep cache + campus fallbacks
+    for (const origin of validCached) {
+      pushUniqueOrigin(out, seen, origin);
     }
   }
 
@@ -188,7 +227,7 @@ function buildCandidateOrigins({ localIp = null, portalCache = [], widgetMode = 
     appendGatewayPorts(out, seen, gateway);
   }
 
-  return widgetMode ? out.slice(0, 6) : out;
+  return out;
 }
 
 function isIgnoredProbeHost(host) {
@@ -366,6 +405,7 @@ function shouldSendHaltNotification(state, haltKey, nowMs) {
   return nowMs - state.lastNotifiedAtMs >= HALT_NOTIFICATION_COOLDOWN_MS;
 }
 
+/* BUNDLE_EXPORTS_START */
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     AuthType,
@@ -390,3 +430,4 @@ if (typeof module !== "undefined" && module.exports) {
     shouldSendHaltNotification,
   };
 }
+/* BUNDLE_EXPORTS_END */
