@@ -10,6 +10,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: android
@@ -48,6 +50,14 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleDebug assembleRelease
 
+      - name: Stage release APK filename
+        run: |
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/AutoLogNet-${GITHUB_REF_NAME}.apk"
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "app/build/outputs/apk/AutoLogNet-${GITHUB_REF_NAME}-unsigned.apk"
+          fi
+
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -55,11 +65,11 @@ jobs:
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/AutoLogNet-*.apk
 
       - name: Attach APKs to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/AutoLogNet-*.apk
