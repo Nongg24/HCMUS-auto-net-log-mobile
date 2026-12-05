@@ -185,4 +185,92 @@ class PortalControllerTest {
         assertEquals(1, logonCalls.get())
         assertEquals(BadgeColor.GREEN, controller.state.value.badge)
     }
+
+    @Test
+    fun persistPortalMetadataDoesNotClobberConcurrentConfigToggles() {
+        val store = MemoryStore(config = AppConfig(termsAccepted = true, autoLogin = true, startOnBoot = true))
+        val origin = PortalOrigin(false, "10.234.0.1", 8002)
+        val transport = object : PortalTransport {
+            override fun probeConnectivity(): ProbeResult = ProbeResult.CaptivePortal(origin)
+            override fun checkPortalStatus(origin: PortalOrigin, timeoutMs: Int): PortalStatus =
+                PortalStatus.Unauthorized(AuthType.ANONYMOUS)
+            override fun submitPortalLogon(origin: PortalOrigin, user: String, password: String): PortalStatus {
+                // Simulate user toggling switches in MainActivity while logon is in-flight
+                store.saveConfig(store.loadConfig().copy(autoLogin = false, startOnBoot = false))
+                return PortalStatus.Authorized()
+            }
+            override fun discoverPortalFallback(cachedOrigins: List<PortalOrigin>, gatewayIp: String?): Pair<PortalOrigin, PortalStatus>? = null
+        }
+
+        val controller = PortalController(store)
+        controller.evaluate(
+            WifiContext(11L, "10.234.0.1", isValidated = false, isCaptive = true, transport = transport),
+            TriggerSource.BACKGROUND,
+        )
+
+        val finalConfig = store.loadConfig()
+        assertEquals(false, finalConfig.autoLogin)
+        assertEquals(false, finalConfig.startOnBoot)
+        assertTrue(finalConfig.portalCache.contains("http://10.234.0.1:8002"))
+    }
+
+    @Test
+    fun backgroundCoalesceDoesNotReturnStaleOrdinaryWifiWhenNetworkBecomesCaptive() {
+        val store = MemoryStore()
+        val origin = PortalOrigin(false, "10.234.0.1", 8002)
+        val transport = object : PortalTransport {
+            override fun probeConnectivity(): ProbeResult = ProbeResult.CaptivePortal(origin)
+            override fun checkPortalStatus(origin: PortalOrigin, timeoutMs: Int): PortalStatus =
+                PortalStatus.Unauthorized(AuthType.ANONYMOUS)
+            override fun submitPortalLogon(origin: PortalOrigin, user: String, password: String): PortalStatus =
+                PortalStatus.Authorized()
+            override fun discoverPortalFallback(cachedOrigins: List<PortalOrigin>, gatewayIp: String?): Pair<PortalOrigin, PortalStatus>? = null
+        }
+
+        val controller = PortalController(store)
+        val ordinary = controller.evaluate(
+            WifiContext(22L, "192.168.1.1", isValidated = true, isCaptive = false, transport = transport),
+            TriggerSource.BACKGROUND,
+        )
+        assertEquals(CycleOutcome.OrdinaryWifi, ordinary)
+
+        val captiveNow = controller.evaluate(
+            WifiContext(22L, "192.168.1.1", isValidated = false, isCaptive = true, transport = transport),
+            TriggerSource.BACKGROUND,
+        )
+        assertEquals(CycleOutcome.ConfirmedOpnsense(origin), captiveNow)
+    }
+
+    @Test
+    fun validatedCampusSubnetWithoutOpnsenseScansFallbackAtMostOnce() {
+        val store = MemoryStore()
+        val fallbackCalls = AtomicInteger(0)
+        val transport = object : PortalTransport {
+            override fun probeConnectivity(): ProbeResult = ProbeResult.Online
+            override fun checkPortalStatus(origin: PortalOrigin, timeoutMs: Int): PortalStatus =
+                error("unexpected")
+            override fun submitPortalLogon(origin: PortalOrigin, user: String, password: String): PortalStatus =
+                error("unexpected")
+            override fun discoverPortalFallback(cachedOrigins: List<PortalOrigin>, gatewayIp: String?): Pair<PortalOrigin, PortalStatus>? {
+                fallbackCalls.incrementAndGet()
+                return null
+            }
+        }
+
+        val controller = PortalController(store)
+        val outcome = controller.evaluate(
+            WifiContext(33L, "10.99.0.1", isValidated = true, isCaptive = false, transport = transport),
+            TriggerSource.IN_APP_MANUAL,
+        )
+        assertEquals(CycleOutcome.OrdinaryWifi, outcome)
+        assertEquals(1, fallbackCalls.get())
+    }
+
+    @Test
+    fun notificationCheckNowUsesTileTriggerAndVpnFilterExcludesVpnNetworks() {
+        assertEquals(TriggerSource.TILE, WifiWatchService.triggerSourceForAction(WifiWatchService.ACTION_CHECK_NOW))
+        assertEquals(TriggerSource.BACKGROUND, WifiWatchService.triggerSourceForAction(WifiWatchService.ACTION_START))
+        assertTrue(AppContainer.isPhysicalWifiTransport(hasWifi = true, hasNotVpn = true))
+        assertEquals(false, AppContainer.isPhysicalWifiTransport(hasWifi = true, hasNotVpn = false))
+    }
 }

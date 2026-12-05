@@ -104,22 +104,40 @@ private fun isIgnoredProbeHost(host: String): Boolean {
         h.endsWith(".microsoft.com")
 }
 
+private val META_TAG_REGEX = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
+private val META_REFRESH_EQUIV_REGEX = Regex("http-equiv\\s*=\\s*[\"']?refresh[\"']?", RegexOption.IGNORE_CASE)
+private val META_REFRESH_URL_REGEX = Regex("url\\s*=\\s*[\"']?(https?://[^\"'\\s>;]+)", RegexOption.IGNORE_CASE)
+private val JS_LOCATION_REGEX = Regex(
+    "(?:window\\.|document\\.)?location(?:\\.href)?\\s*(?:=|\\.(?:replace|assign)\\s*\\()\\s*[\"'](https?://[^\"']+)[\"']",
+    RegexOption.IGNORE_CASE,
+)
+
 fun extractPortalOriginFromRedirect(input: String): PortalOrigin? {
-    PortalOrigin.fromUrl(input)?.let { origin ->
-        if (!isIgnoredProbeHost(origin.host)) return origin
+    val trimmed = input.trimStart()
+    if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        PortalOrigin.fromUrl(trimmed)?.let { origin ->
+            if (!isIgnoredProbeHost(origin.host)) return origin
+        }
+        return null
     }
 
-    var idx = 0
-    while (idx + 7 < input.length) {
-        if (input.regionMatches(idx, "http://", 0, 7, ignoreCase = true) ||
-            input.regionMatches(idx, "https://", 0, 8, ignoreCase = true)
-        ) {
-            val origin = PortalOrigin.fromUrl(input.substring(idx))
-            if (origin != null && !isIgnoredProbeHost(origin.host)) {
-                return origin
-            }
+    for (metaMatch in META_TAG_REGEX.findAll(input)) {
+        val tag = metaMatch.value
+        if (!META_REFRESH_EQUIV_REGEX.containsMatchIn(tag)) continue
+        val urlMatch = META_REFRESH_URL_REGEX.find(tag) ?: continue
+        val origin = PortalOrigin.fromUrl(urlMatch.groupValues[1])
+        if (origin != null && !isIgnoredProbeHost(origin.host)) {
+            return origin
         }
-        idx++
+    }
+
+    for (jsMatch in JS_LOCATION_REGEX.findAll(input)) {
+        val origin = PortalOrigin.fromUrl(jsMatch.groupValues[1])
+        if (origin != null && !isIgnoredProbeHost(origin.host)) {
+            return origin
+        }
     }
     return null
 }

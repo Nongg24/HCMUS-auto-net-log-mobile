@@ -54,6 +54,30 @@ class PortalModelsTest {
         val html = """<html><head><meta http-equiv="refresh" content="0;url=https://10.232.0.1:8000/index.html"></head></html>"""
         assertEquals("https://10.232.0.1:8000", extractPortalOriginFromRedirect(html)?.baseUrl())
 
+        val htmlWithXmlnsAndMeta = """
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head><meta http-equiv="refresh" content="0;url=https://10.232.0.1:8000/index.html"></head>
+            <body><a href="https://opnsense.org/">OPNsense</a></body>
+            </html>
+        """.trimIndent()
+        assertEquals(
+            "https://10.232.0.1:8000",
+            extractPortalOriginFromRedirect(htmlWithXmlnsAndMeta)?.baseUrl()
+        )
+
+        val htmlWithJsLocation = """<html><script>window.location.replace("http://10.234.0.1:8002/login");</script></html>"""
+        assertEquals(
+            "http://10.234.0.1:8002",
+            extractPortalOriginFromRedirect(htmlWithJsLocation)?.baseUrl()
+        )
+
+        val nonRedirectHtml = """
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <body><a href="https://opnsense.org/">Portal Footer</a></body>
+            </html>
+        """.trimIndent()
+        assertNull(extractPortalOriginFromRedirect(nonRedirectHtml))
+
         assertNull(extractPortalOriginFromRedirect("http://www.msftconnecttest.com/redirect"))
         assertNull(extractPortalOriginFromRedirect("https://go.microsoft.com/fwlink/"))
         assertNull(PortalOrigin.fromUrl("http://[fe80::1]:8002/index.html"))

@@ -47,10 +47,17 @@ class PortalController(
     private val tracker: SessionTracker = SessionTracker(),
     private val onNetworkAuthorized: (Long) -> Unit = {},
 ) {
+    private data class EvalFingerprint(
+        val handle: Long?,
+        val isValidated: Boolean,
+        val isCaptive: Boolean,
+        val gatewayIp: String?,
+    )
+
     val state = StateHolder(UiSnapshot())
 
     private val evalLock = Any()
-    private var lastEvalHandle: Long? = null
+    private var lastEvalFingerprint: EvalFingerprint? = null
     private var lastEvalAtMs: Long = 0L
     private var lastEvalOutcome: CycleOutcome? = null
 
@@ -75,16 +82,25 @@ class PortalController(
                 return recordOutcome(null, CycleOutcome.Disconnected)
             }
 
+            val fingerprint = EvalFingerprint(
+                handle = wifi.networkHandle,
+                isValidated = wifi.isValidated,
+                isCaptive = wifi.isCaptive,
+                gatewayIp = wifi.gatewayIp,
+            )
             val now = System.currentTimeMillis()
+            val cached = lastEvalOutcome
+            val staleOrdinaryOnCaptive = cached is CycleOutcome.OrdinaryWifi && (!wifi.isValidated || wifi.isCaptive)
             if (trigger == TriggerSource.BACKGROUND &&
-                lastEvalOutcome != null &&
-                lastEvalHandle == wifi.networkHandle &&
+                cached != null &&
+                !staleOrdinaryOnCaptive &&
+                lastEvalFingerprint == fingerprint &&
                 (now - lastEvalAtMs) < COALESCE_WINDOW_MS &&
-                (lastEvalOutcome is CycleOutcome.ConfirmedOpnsense ||
-                    lastEvalOutcome is CycleOutcome.Halted ||
-                    lastEvalOutcome is CycleOutcome.OrdinaryWifi)
+                (cached is CycleOutcome.ConfirmedOpnsense ||
+                    cached is CycleOutcome.Halted ||
+                    cached is CycleOutcome.OrdinaryWifi)
             ) {
-                return lastEvalOutcome!!
+                return cached
             }
 
             val config = store.loadConfig()
@@ -99,12 +115,13 @@ class PortalController(
                 }
                 if (quickStatus != null) {
                     return recordOutcome(
-                        wifi.networkHandle,
+                        fingerprint,
                         handlePortalStatus(wifi.alreadyConfirmedOrigin, quickStatus, wifi, config, creds, trigger)
                     )
                 }
             }
 
+            var fallbackAlreadyRan = false
             // Validated Wi-Fi fast classification to avoid timers/probes on ordinary home/cafe Wi-Fi
             if (wifi.isValidated && !wifi.isCaptive) {
                 val gw = wifi.gatewayIp
@@ -114,10 +131,11 @@ class PortalController(
                     )
                 if (looksLikeCampus) {
                     val cachedOrigins = config.portalCache.mapNotNull(PortalOrigin::fromUrl)
+                    fallbackAlreadyRan = true
                     val discovered = wifi.transport.discoverPortalFallback(cachedOrigins, gw)
                     if (discovered != null) {
                         return recordOutcome(
-                            wifi.networkHandle,
+                            fingerprint,
                             handlePortalStatus(discovered.first, discovered.second, wifi, config, creds, trigger)
                         )
                     }
@@ -130,7 +148,7 @@ class PortalController(
                             portalUrl = null,
                         )
                     )
-                    return recordOutcome(wifi.networkHandle, CycleOutcome.OrdinaryWifi)
+                    return recordOutcome(fingerprint, CycleOutcome.OrdinaryWifi)
                 }
             }
 
@@ -139,12 +157,12 @@ class PortalController(
                 is ProbeResult.Online -> {
                     wifi.networkHandle?.let(onNetworkAuthorized)
                     val gw = wifi.gatewayIp
-                    if (gw != null && isCampus10Subnet(gw)) {
-                        val cached = config.portalCache.mapNotNull(PortalOrigin::fromUrl)
-                        val found = wifi.transport.discoverPortalFallback(cached, gw)
+                    if (!fallbackAlreadyRan && gw != null && isCampus10Subnet(gw)) {
+                        val cachedOrigins = config.portalCache.mapNotNull(PortalOrigin::fromUrl)
+                        val found = wifi.transport.discoverPortalFallback(cachedOrigins, gw)
                         if (found != null) {
                             return recordOutcome(
-                                wifi.networkHandle,
+                                fingerprint,
                                 handlePortalStatus(found.first, found.second, wifi, config, creds, trigger)
                             )
                         }
@@ -157,7 +175,7 @@ class PortalController(
                             portalUrl = null,
                         )
                     )
-                    recordOutcome(wifi.networkHandle, CycleOutcome.OrdinaryWifi)
+                    recordOutcome(fingerprint, CycleOutcome.OrdinaryWifi)
                 }
 
                 is ProbeResult.CaptivePortal -> {
@@ -172,20 +190,20 @@ class PortalController(
                                 portalUrl = probe.origin.baseUrl(),
                             )
                         )
-                        return recordOutcome(wifi.networkHandle, CycleOutcome.RetryBurst)
+                        return recordOutcome(fingerprint, CycleOutcome.RetryBurst)
                     }
                     recordOutcome(
-                        wifi.networkHandle,
+                        fingerprint,
                         handlePortalStatus(probe.origin, status, wifi, config, creds, trigger)
                     )
                 }
 
                 is ProbeResult.Unreachable -> {
-                    val cached = config.portalCache.mapNotNull(PortalOrigin::fromUrl)
-                    val fallback = wifi.transport.discoverPortalFallback(cached, wifi.gatewayIp)
+                    val cachedOrigins = config.portalCache.mapNotNull(PortalOrigin::fromUrl)
+                    val fallback = wifi.transport.discoverPortalFallback(cachedOrigins, wifi.gatewayIp)
                     if (fallback != null) {
                         return recordOutcome(
-                            wifi.networkHandle,
+                            fingerprint,
                             handlePortalStatus(fallback.first, fallback.second, wifi, config, creds, trigger)
                         )
                     }
@@ -197,7 +215,7 @@ class PortalController(
                             portalUrl = config.portalCache.firstOrNull(),
                         )
                     )
-                    recordOutcome(wifi.networkHandle, CycleOutcome.RetryBurst)
+                    recordOutcome(fingerprint, CycleOutcome.RetryBurst)
                 }
             }
         }
@@ -215,7 +233,7 @@ class PortalController(
         when (status) {
             is PortalStatus.Authorized -> {
                 tracker.recordAuthorized(originUrl)
-                persistPortalMetadata(config, originUrl, pinTrustedOrigin = false)
+                persistPortalMetadata(originUrl, pinTrustedOrigin = false)
                 wifi.networkHandle?.let(onNetworkAuthorized)
                 val detail = status.userName
                     ?.takeIf { it.isNotBlank() }
@@ -235,6 +253,7 @@ class PortalController(
             is PortalStatus.Unauthorized -> {
                 return when (val decision = tracker.decideAction(origin, config, creds, status.authType, trigger)) {
                     LoginDecision.NeedTermsConsent -> {
+                        val notify = trigger == TriggerSource.TILE
                         state.update(
                             UiSnapshot(
                                 badge = BadgeColor.AMBER,
@@ -242,6 +261,8 @@ class PortalController(
                                 detail = "Mở ứng dụng để đồng ý Điều khoản Wi-Fi ĐH KHTN",
                                 portalUrl = originUrl,
                                 openAppRequired = true,
+                                alertMessage = if (notify) "Mở AutoLogNet để đồng ý Điều khoản Wi-Fi ĐH KHTN." else null,
+                                alertIsWarning = notify,
                             )
                         )
                         CycleOutcome.Halted(openAppRequired = true)
@@ -280,6 +301,7 @@ class PortalController(
                     }
 
                     LoginDecision.HaltedAuthFailed -> {
+                        val notify = trigger == TriggerSource.TILE
                         state.update(
                             UiSnapshot(
                                 badge = BadgeColor.AMBER,
@@ -287,6 +309,8 @@ class PortalController(
                                 detail = "Kiểm tra lại tài khoản rồi bấm Đăng nhập ngay ($originUrl)",
                                 portalUrl = originUrl,
                                 openAppRequired = true,
+                                alertMessage = if (notify) "Sai mật khẩu. Mở AutoLogNet để kiểm tra lại tài khoản." else null,
+                                alertIsWarning = notify,
                             )
                         )
                         CycleOutcome.Halted(openAppRequired = true)
@@ -347,7 +371,7 @@ class PortalController(
             is PortalStatus.Authorized -> {
                 tracker.recordAuthorized(originUrl)
                 val pinTrusted = authType == AuthType.PASSWORD && trigger == TriggerSource.IN_APP_MANUAL
-                persistPortalMetadata(config, originUrl, pinTrustedOrigin = pinTrusted)
+                persistPortalMetadata(originUrl, pinTrustedOrigin = pinTrusted)
                 wifi.networkHandle?.let(onNetworkAuthorized)
 
                 val account = result.userName?.takeIf { it.isNotBlank() } ?: user.takeIf { it.isNotBlank() }
@@ -406,18 +430,19 @@ class PortalController(
         }
     }
 
-    private fun persistPortalMetadata(config: AppConfig, originUrl: String, pinTrustedOrigin: Boolean) {
-        var updated = config.withCachedPortal(originUrl)
+    private fun persistPortalMetadata(originUrl: String, pinTrustedOrigin: Boolean) {
+        val latest = store.loadConfig()
+        var updated = latest.withCachedPortal(originUrl)
         if (pinTrustedOrigin) {
             updated = updated.withTrustedPasswordOrigin(originUrl)
         }
-        if (updated != config) {
+        if (updated != latest) {
             store.saveConfig(updated)
         }
     }
 
-    private fun recordOutcome(handle: Long?, outcome: CycleOutcome): CycleOutcome {
-        lastEvalHandle = handle
+    private fun recordOutcome(fingerprint: EvalFingerprint?, outcome: CycleOutcome): CycleOutcome {
+        lastEvalFingerprint = fingerprint
         lastEvalAtMs = System.currentTimeMillis()
         lastEvalOutcome = outcome
         return outcome
@@ -473,7 +498,13 @@ object AppContainer {
         confirmedOrigin: PortalOrigin? = null,
     ): WifiContext? {
         val caps = cm.getNetworkCapabilities(network) ?: return null
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
+        if (!isPhysicalWifiTransport(
+                hasWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                hasNotVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+            )
+        ) {
+            return null
+        }
 
         val linkProps = cm.getLinkProperties(network)
         val gatewayIp = linkProps?.routes
@@ -495,14 +526,28 @@ object AppContainer {
         )
     }
 
+    internal fun isPhysicalWifiTransport(hasWifi: Boolean, hasNotVpn: Boolean): Boolean =
+        hasWifi && hasNotVpn
+
     private fun findActiveWifiNetwork(cm: ConnectivityManager): Network? {
         val active = cm.activeNetwork
-        if (active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-            return active
+        if (active != null) {
+            val activeCaps = cm.getNetworkCapabilities(active)
+            if (activeCaps != null && isPhysicalWifiTransport(
+                    activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                    activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                )
+            ) {
+                return active
+            }
         }
         @Suppress("DEPRECATION")
         return cm.allNetworks.firstOrNull { net ->
-            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val caps = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
+            isPhysicalWifiTransport(
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+            )
         }
     }
 

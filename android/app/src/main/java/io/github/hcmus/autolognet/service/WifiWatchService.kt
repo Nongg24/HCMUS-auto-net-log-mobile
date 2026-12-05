@@ -37,18 +37,31 @@ class WifiWatchService : Service() {
     private var connectivityManager: ConnectivityManager? = null
     private var powerManager: PowerManager? = null
     private var burstIndex = 0
+    @Volatile
     private var lastAlertShown: String? = null
+    @Volatile
+    private var destroyed = false
 
     private val scheduledEvalRunnable = Runnable {
-        triggerEvaluation(TriggerSource.BACKGROUND, allowKeepalive = true)
+        if (!destroyed) {
+            triggerEvaluation(TriggerSource.BACKGROUND, allowKeepalive = true)
+        }
     }
 
     private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            if (!isPhysicalWifi(network)) return
             scheduleBurstCheck()
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (!AppContainer.isPhysicalWifiTransport(
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                )
+            ) {
+                return
+            }
             val handle = network.networkHandle
             val isCaptive = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
             val isValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -61,6 +74,7 @@ class WifiWatchService : Service() {
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            if (!isPhysicalWifi(network)) return
             if (!classifiedNetworks.containsKey(network.networkHandle)) {
                 scheduleBurstCheck()
             }
@@ -68,18 +82,23 @@ class WifiWatchService : Service() {
 
         override fun onLost(network: Network) {
             classifiedNetworks.remove(network.networkHandle)
-            cancelScheduledChecks()
-            triggerEvaluation(TriggerSource.BACKGROUND, allowKeepalive = false)
+            val anotherWifiActive = hasAnyPhysicalWifiNetwork()
+            if (!anotherWifiActive) {
+                cancelScheduledChecks()
+                triggerEvaluation(TriggerSource.BACKGROUND, allowKeepalive = false)
+            } else {
+                scheduleBurstCheck()
+            }
         }
     }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (destroyed) return
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> cancelScheduledChecks()
                 Intent.ACTION_SCREEN_ON -> {
-                    val activeConfirmed = hasActiveConfirmedOrUnvalidatedWifi()
-                    if (activeConfirmed) {
+                    if (hasActiveConfirmedOrUnvalidatedWifi()) {
                         triggerEvaluation(TriggerSource.BACKGROUND, allowKeepalive = true)
                     }
                 }
@@ -94,26 +113,37 @@ class WifiWatchService : Service() {
         ServiceNotifications.ensureChannels(this)
 
         val controller = AppContainer.controller(this)
-        startForegroundCompat(ServiceNotifications.buildStatusNotification(this, controller.state.value))
+        val fgStarted = runCatching {
+            startForegroundCompat(ServiceNotifications.buildStatusNotification(this, controller.state.value))
+        }.isSuccess
+        if (!fgStarted) {
+            stopSelf()
+            return
+        }
 
         unsubscribeState = controller.state.subscribe { snapshot ->
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(
-                ServiceNotifications.FOREGROUND_NOTIFICATION_ID,
-                ServiceNotifications.buildStatusNotification(this, snapshot),
-            )
-            if (snapshot.alertMessage != null && snapshot.alertMessage != lastAlertShown) {
-                lastAlertShown = snapshot.alertMessage
-                ServiceNotifications.postAlertIfAllowed(this, snapshot)
-            } else if (snapshot.alertMessage == null) {
-                lastAlertShown = null
+            if (destroyed) return@subscribe
+            mainHandler.post {
+                if (destroyed) return@post
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(
+                    ServiceNotifications.FOREGROUND_NOTIFICATION_ID,
+                    ServiceNotifications.buildStatusNotification(this, snapshot),
+                )
+                if (snapshot.alertMessage != null && snapshot.alertMessage != lastAlertShown) {
+                    lastAlertShown = snapshot.alertMessage
+                    ServiceNotifications.postAlertIfAllowed(this, snapshot)
+                } else if (snapshot.alertMessage == null) {
+                    lastAlertShown = null
+                }
             }
         }
 
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        connectivityManager?.registerNetworkCallback(request, wifiCallback)
+        connectivityManager?.registerNetworkCallback(request, wifiCallback, mainHandler)
 
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -128,6 +158,7 @@ class WifiWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (destroyed) return START_NOT_STICKY
         val cfg = AppContainer.store(this).loadConfig()
         if (!cfg.autoLogin || !cfg.termsAccepted) {
             stopSelf()
@@ -136,8 +167,8 @@ class WifiWatchService : Service() {
 
         when (intent?.action) {
             ACTION_CHECK_NOW -> {
-                AppContainer.controller(this).notifyConfigOrCredentialsUpdated()
-                triggerEvaluation(TriggerSource.IN_APP_MANUAL, allowKeepalive = true)
+                // Notification shade action uses TriggerSource.TILE so OriginGuard and password halts remain enforced.
+                triggerEvaluation(triggerSourceForAction(intent.action), allowKeepalive = true)
             }
             ACTION_CONFIG_UPDATED -> {
                 AppContainer.controller(this).notifyConfigOrCredentialsUpdated()
@@ -149,10 +180,12 @@ class WifiWatchService : Service() {
     }
 
     override fun onDestroy() {
-        cancelScheduledChecks()
+        destroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         runCatching { connectivityManager?.unregisterNetworkCallback(wifiCallback) }
         runCatching { unregisterReceiver(screenReceiver) }
         unsubscribeState?.invoke()
+        unsubscribeState = null
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -172,6 +205,7 @@ class WifiWatchService : Service() {
     }
 
     private fun scheduleBurstCheck() {
+        if (destroyed) return
         mainHandler.removeCallbacks(scheduledEvalRunnable)
         burstIndex = 0
         mainHandler.postDelayed(scheduledEvalRunnable, POST_EVENT_DELAYS_MS[0])
@@ -181,12 +215,32 @@ class WifiWatchService : Service() {
         mainHandler.removeCallbacks(scheduledEvalRunnable)
     }
 
+    private fun isPhysicalWifi(network: Network): Boolean {
+        val caps = connectivityManager?.getNetworkCapabilities(network) ?: return false
+        return AppContainer.isPhysicalWifiTransport(
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+        )
+    }
+
+    private fun hasAnyPhysicalWifiNetwork(): Boolean {
+        val cm = connectivityManager ?: return false
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.any { net -> isPhysicalWifi(net) }
+    }
+
     private fun hasActiveConfirmedOrUnvalidatedWifi(): Boolean {
         val cm = connectivityManager ?: return false
         @Suppress("DEPRECATION")
         return cm.allNetworks.any { net ->
             val caps = cm.getNetworkCapabilities(net) ?: return@any false
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@any false
+            if (!AppContainer.isPhysicalWifiTransport(
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                )
+            ) {
+                return@any false
+            }
             val kind = classifiedNetworks[net.networkHandle]
             kind is NetworkKind.ConfirmedOpnsense ||
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
@@ -195,45 +249,50 @@ class WifiWatchService : Service() {
     }
 
     private fun triggerEvaluation(trigger: TriggerSource, allowKeepalive: Boolean) {
-        worker.execute {
-            val cm = connectivityManager ?: return@execute
-            val confirmedMap = classifiedNetworks.mapNotNull { (handle, kind) ->
-                (kind as? NetworkKind.ConfirmedOpnsense)?.let { handle to it.origin }
-            }.toMap()
-            val wifi = AppContainer.resolveCurrentWifiContext(cm, confirmedMap)
-            val outcome = AppContainer.controller(this).evaluate(wifi, trigger)
+        if (destroyed) return
+        runCatching {
+            worker.execute {
+                if (destroyed) return@execute
+                val cm = connectivityManager ?: return@execute
+                val confirmedMap = classifiedNetworks.mapNotNull { (handle, kind) ->
+                    (kind as? NetworkKind.ConfirmedOpnsense)?.let { handle to it.origin }
+                }.toMap()
+                val wifi = AppContainer.resolveCurrentWifiContext(cm, confirmedMap)
+                val outcome = AppContainer.controller(this).evaluate(wifi, trigger)
 
-            mainHandler.post {
-                val handle = wifi?.networkHandle
-                when (outcome) {
-                    is CycleOutcome.ConfirmedOpnsense -> {
-                        if (handle != null) {
-                            classifiedNetworks[handle] = NetworkKind.ConfirmedOpnsense(outcome.origin)
+                mainHandler.post {
+                    if (destroyed) return@post
+                    val handle = wifi?.networkHandle
+                    when (outcome) {
+                        is CycleOutcome.ConfirmedOpnsense -> {
+                            if (handle != null) {
+                                classifiedNetworks[handle] = NetworkKind.ConfirmedOpnsense(outcome.origin)
+                            }
+                            burstIndex = 0
+                            if (allowKeepalive && powerManager?.isInteractive == true) {
+                                mainHandler.removeCallbacks(scheduledEvalRunnable)
+                                mainHandler.postDelayed(scheduledEvalRunnable, KEEPALIVE_INTERVAL_MS)
+                            }
                         }
-                        burstIndex = 0
-                        if (allowKeepalive && powerManager?.isInteractive == true) {
-                            mainHandler.removeCallbacks(scheduledEvalRunnable)
-                            mainHandler.postDelayed(scheduledEvalRunnable, KEEPALIVE_INTERVAL_MS)
-                        }
-                    }
 
-                    CycleOutcome.OrdinaryWifi -> {
-                        if (handle != null) {
-                            classifiedNetworks[handle] = NetworkKind.OrdinaryWifi
+                        CycleOutcome.OrdinaryWifi -> {
+                            if (handle != null) {
+                                classifiedNetworks[handle] = NetworkKind.OrdinaryWifi
+                            }
+                            cancelScheduledChecks()
                         }
-                        cancelScheduledChecks()
-                    }
 
-                    CycleOutcome.RetryBurst -> {
-                        if (powerManager?.isInteractive == true && burstIndex + 1 < POST_EVENT_DELAYS_MS.size) {
-                            burstIndex++
-                            mainHandler.removeCallbacks(scheduledEvalRunnable)
-                            mainHandler.postDelayed(scheduledEvalRunnable, POST_EVENT_DELAYS_MS[burstIndex])
+                        CycleOutcome.RetryBurst -> {
+                            if (powerManager?.isInteractive == true && burstIndex + 1 < POST_EVENT_DELAYS_MS.size) {
+                                burstIndex++
+                                mainHandler.removeCallbacks(scheduledEvalRunnable)
+                                mainHandler.postDelayed(scheduledEvalRunnable, POST_EVENT_DELAYS_MS[burstIndex])
+                            }
                         }
-                    }
 
-                    CycleOutcome.Disconnected, is CycleOutcome.Halted -> {
-                        cancelScheduledChecks()
+                        CycleOutcome.Disconnected, is CycleOutcome.Halted -> {
+                            cancelScheduledChecks()
+                        }
                     }
                 }
             }
@@ -247,6 +306,10 @@ class WifiWatchService : Service() {
 
         private val POST_EVENT_DELAYS_MS = longArrayOf(400L, 1500L, 4000L)
         private const val KEEPALIVE_INTERVAL_MS = 30_000L
+
+        internal fun triggerSourceForAction(action: String?): TriggerSource {
+            return if (action == ACTION_CHECK_NOW) TriggerSource.TILE else TriggerSource.BACKGROUND
+        }
 
         fun startOrStop(context: Context, action: String = ACTION_START) {
             val cfg = AppContainer.store(context).loadConfig()
