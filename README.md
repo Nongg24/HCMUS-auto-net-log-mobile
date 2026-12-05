@@ -1,5 +1,5 @@
 <img src="docs/icon.png" width="96" alt="AutoLogNet KHTN Icon" />
-
+**Inspired by [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log)**
 # AutoLogNet Mobile (HCMUS Wi-Fi)
 
 Giúp sinh viên và giảng viên ĐH KHTN (Nguyễn Văn Cừ & Linh Trung) tự động đăng nhập Wi-Fi trường (`HCMUS-STUDENT`, `HCMUS-PUBLIC`, `HCMUS-Phonghoc`, `HCMUS-HoiTruong`, và tùy chọn `HCMUS-TEACHER`) trực tiếp qua API cổng OPNsense.
@@ -51,5 +51,4 @@ node ios/scripts/build-scriptable.mjs
 node --test ios/test/*.test.mjs
 ```
 
-**inspired by [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log)**
 **TIEP TAY CHO NAN CHOI GAME TRONG TIET**
