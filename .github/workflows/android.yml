@@ -1,4 +1,4 @@
-name: Android CI & Release
+name: Mobile CI & Release (Android + iOS)
 
 on:
   push:
@@ -24,6 +24,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build and test iOS Scriptable bundle
+        working-directory: .
+        run: |
+          node ios/scripts/build-scriptable.mjs
+          node --test ios/test/*.test.mjs
+          git diff --exit-code ios/dist
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
@@ -58,18 +70,20 @@ jobs:
             cp app/build/outputs/apk/release/app-release-unsigned.apk "app/build/outputs/apk/AutoLogNet-${GITHUB_REF_NAME}-unsigned.apk"
           fi
 
-      - name: Upload APK artifacts
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: autolognet-android-apks
+          name: autolognet-mobile-artifacts
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/apk/release/*.apk
             android/app/build/outputs/apk/AutoLogNet-*.apk
+            ios/dist/AutoLogNet.scriptable
 
-      - name: Attach APKs to GitHub Release
+      - name: Attach release assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             android/app/build/outputs/apk/AutoLogNet-*.apk
+            ios/dist/AutoLogNet.scriptable
