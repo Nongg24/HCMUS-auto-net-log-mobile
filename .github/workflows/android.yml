@@ -64,10 +64,11 @@ jobs:
 
       - name: Stage release APK filename
         run: |
+          SAFE_REF="${GITHUB_REF_NAME//\//-}"
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/AutoLogNet-${GITHUB_REF_NAME}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/AutoLogNet-${SAFE_REF}.apk"
           else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "app/build/outputs/apk/AutoLogNet-${GITHUB_REF_NAME}-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "app/build/outputs/apk/AutoLogNet-${SAFE_REF}-unsigned.apk"
           fi
 
       - name: Upload build artifacts
