@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AutoLogNet</string>
+    <string name="app_subtitle">Tự động đăng nhập Wi-Fi ĐH KHTN (HCMUS)</string>
+    <string name="status_checking">Chưa kết nối Wi-Fi</string>
+    <string name="status_detail_default">Đang chờ kết nối mạng Wi-Fi</string>
+    <string name="btn_connect_now">Đăng nhập ngay</string>
+    <string name="btn_save_and_connect">Lưu &amp; Thử ngay</string>
+    <string name="btn_open_portal">Mở trang Portal</string>
+    <string name="section_controls">Tùy chọn hoạt động</string>
+    <string name="label_terms">Tôi đồng ý Điều khoản sử dụng Wi-Fi ĐH KHTN</string>
+    <string name="label_auto_login">Tự động đăng nhập ngầm</string>
+    <string name="label_start_on_boot">Tự chạy lại khi khởi động máy</string>
+    <string name="label_login_alerts">Báo thông báo khi tự đăng nhập lại</string>
+    <string name="btn_battery_settings">Cho phép chạy nền ổn định (Tối ưu pin)</string>
+    <string name="section_credentials">Tài khoản mạng cần mật khẩu (HCMUS-TEACHER...)</string>
+    <string name="hint_student_empty">Sinh viên chỉ dùng HCMUS-STUDENT / PUBLIC cứ để trống 2 ô này.</string>
+    <string name="hint_username">Tên đăng nhập</string>
+    <string name="hint_password">Mật khẩu</string>
+    <string name="btn_save_credentials">Lưu tài khoản</string>
+    <string name="terms_required_title">Chưa đồng ý điều khoản</string>
+    <string name="terms_required_body">Bạn cần tích chọn đồng ý Điều khoản sử dụng Wi-Fi ĐH KHTN để công cụ có thể tự động đăng nhập.</string>
+    <string name="msg_creds_saved">Đã lưu tài khoản an toàn</string>
+    <string name="msg_creds_cleared">Đã xóa tài khoản đã lưu</string>
+    <string name="msg_no_browser">Không tìm thấy trình duyệt trên thiết bị</string>
+</resources>
