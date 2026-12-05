@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import io.github.hcmus.autolognet.portal.PortalOrigin
 import io.github.hcmus.autolognet.state.TriggerSource
 import java.util.concurrent.ConcurrentHashMap
@@ -118,7 +119,12 @@ class WifiWatchService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
-        registerReceiver(screenReceiver, screenFilter)
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            screenFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

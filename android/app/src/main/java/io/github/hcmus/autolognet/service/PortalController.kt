@@ -479,7 +479,6 @@ object AppContainer {
         val gatewayIp = linkProps?.routes
             ?.firstOrNull { route ->
                 route.isDefaultRoute &&
-                    route.hasGateway() &&
                     route.gateway is Inet4Address &&
                     route.gateway?.isAnyLocalAddress == false
             }
