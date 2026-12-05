@@ -1,6 +1,6 @@
 # AutoLogNet Mobile (HCMUS Wi-Fi)
 
-Phiên bản di động của [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log) giúp sinh viên và giảng viên ĐH KHTN (Nguyễn Văn Cừ & Linh Trung) tự động đăng nhập Wi-Fi trường (`HCMUS-STUDENT`, `HCMUS-PUBLIC`, `HCMUS-Phonghoc`, `HCMUS-HoiTruong`, và tùy chọn `HCMUS-TEACHER`) trực tiếp qua API cổng OPNsense.
+Giúp sinh viên và giảng viên ĐH KHTN (Nguyễn Văn Cừ & Linh Trung) tự động đăng nhập Wi-Fi trường (`HCMUS-STUDENT`, `HCMUS-PUBLIC`, `HCMUS-Phonghoc`, `HCMUS-HoiTruong`, và tùy chọn `HCMUS-TEACHER`) trực tiếp qua API cổng OPNsense.
 
 ## Tính năng chính (Phase 1: Android)
 
@@ -35,3 +35,5 @@ cd android
 ## Lộ trình Phase 2 (iOS)
 
 Sau khi kiểm thử thực tế bản Android tại trường, Phase 2 sẽ bổ sung gói **iOS Shortcut + Personal Automation** miễn phí (tự chạy khi bắt Wi-Fi `HCMUS-*`) mà không cần tài khoản Apple Developer trả phí hay cài lại mỗi 7 ngày.
+
+**inspired by [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log)**
