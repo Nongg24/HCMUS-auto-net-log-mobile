@@ -55,6 +55,9 @@ function createScriptableVmContext({
     });
 
     const parsed = new URL(this.url);
+    if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+      throw new Error("ECONNREFUSED");
+    }
     return new Promise((resolve, reject) => {
       const req = http.request(
         {

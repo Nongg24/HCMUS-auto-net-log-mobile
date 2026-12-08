@@ -38,11 +38,14 @@ cd android
 
 ## Phase 2: iOS (Scriptable + Apple Shortcuts)
 
-Tự động đăng nhập Wi-Fi ĐH KHTN trên iPhone / iPad **miễn phí**, không hết hạn sau 7 ngày và hỗ trợ Widget Màn hình chính:
+Tự động đăng nhập Wi-Fi ĐH KHTN trên iPhone / iPad **miễn phí 100%** (cài 1 lần ~2 phút, không cần Apple Developer 99 USD/năm, không hết hạn sau 7 ngày, có sẵn Widget Màn hình chính):
 
-1. Cài **Scriptable** (miễn phí trên App Store), nhập **`AutoLogNet.scriptable`** từ mục **Releases**, mở 1 lần để tick **Điều khoản sử dụng**.
-2. Tạo Automation **Wi-Fi** trong **Phím tắt (Shortcuts)** với 2 hành động: **Lấy địa chỉ IP hiện tại (Cục bộ / IPv4)** → **Scriptable → Run Script (`AutoLogNet`)** truyền IP vào *Parameter* và tắt **Run In App**.
-3. Xem hướng dẫn chi tiết từng bước (kèm cấu hình Widget & *Địa chỉ Wi-Fi riêng tư: Cố định*) tại **[ios/README.md](ios/README.md)**.
+1. Cài app **Scriptable** miễn phí từ App Store.
+2. Tải **`AutoLogNet.scriptable`** từ mục **[Releases](../../releases/latest)** bằng Safari → bấm **Chia sẻ (Share) → Scriptable → Add to My Scripts** → mở lên và tick **Điều khoản sử dụng**.
+3. Vào app **Phím tắt (`Shortcuts`) → Tự động hóa (`Automation`) → Wi-Fi (`HCMUS-*`)** tạo 2 hành động:
+   - **Lấy địa chỉ IP hiện tại** (*Cục bộ / Local*, *IPv4*)
+   - **Scriptable → Run Script (`AutoLogNet`)** gắn *Parameter* = IP ở trên và **gạt TẮT `Run In App`**
+4. 👉 Xem **hướng dẫn chi tiết từng nút bấm (kèm mẹo cài từ ở nhà, Widget & xử lý lỗi thường gặp)** tại **[ios/README.md](ios/README.md)**.
 
 ### Kiểm thử & đóng gói iOS từ mã nguồn
 

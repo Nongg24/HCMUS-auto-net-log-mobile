@@ -45,7 +45,8 @@ test("rootReadmeDocumentsAndroidAndIosAndPreservesCreditLine", () => {
   assert.match(md, /\.apk/);
   assert.match(md, /AutoLogNet\.scriptable/);
   assert.match(md, /ios\/README\.md/);
-  assert.ok(
-    md.includes("**inspired by [`nvhl/HCMUS-auto-net-log`](https://github.com/nvhl/HCMUS-auto-net-log)**"),
+  assert.match(
+    md,
+    /\*\*inspired by \[`nvhl\/HCMUS-auto-net-log`\]\(https:\/\/github\.com\/nvhl\/HCMUS-auto-net-log\)\*\*/i,
   );
 });
